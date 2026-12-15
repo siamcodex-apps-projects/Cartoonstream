@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeys
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
@@ -32,6 +33,16 @@ data class ExpandableSearchList(
 
 const val SEARCH_HISTORY_KEY = "search_history"
 
+val supportedTvTypes = setOf(
+    TvType.Anime,
+    TvType.AnimeMovie,
+    TvType.Cartoon,
+    TvType.OVA,
+)
+
+private fun isSupported(type: TvType?): Boolean =
+    type != null && supportedTvTypes.contains(type)
+
 class SearchViewModel : ViewModel() {
     private val _searchResponse: MutableLiveData<Resource<ExpandableSearchList>> =
         MutableLiveData()
@@ -49,7 +60,11 @@ class SearchViewModel : ViewModel() {
 
     private var suggestionJob: Job? = null
 
-    private var repos = apis.withLock { apis.map { APIRepository(it) } }
+    private var repos = apis.withLock {
+        apis.filter { api ->
+            api.supportedTypes.any { supportedTvTypes.contains(it) }
+        }.map { APIRepository(it) }
+    }
 
     fun clearSearch() {
         _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
@@ -68,7 +83,11 @@ class SearchViewModel : ViewModel() {
     private var onGoingSearch: Job? = null
 
     fun reloadRepos() {
-        repos = apis.withLock { apis.map { APIRepository(it) } }
+        repos = apis.withLock {
+            apis.filter { api ->
+                api.supportedTypes.any { supportedTvTypes.contains(it) }
+            }.map { APIRepository(it) }
+        }
     }
 
     fun searchAndCancel(
@@ -137,17 +156,18 @@ class SearchViewModel : ViewModel() {
             val next = repo.search(query, nextPage)
             if (next is Resource.Success) {
                 val nextValue = next.value
+                val filteredItems = nextValue.items.filter { isSupported(it.type) }
                 expandableSearches[name]?.apply {
                     this.hasNext = nextValue.hasNext
                     this.currentPage = nextPage
 
-                    debugWarning({ nextValue.items.any { outer -> this.list.any { it.url == outer.url } } }) {
-                        "Expanded search contained an item that was previously already in the list.\nQuery = $query, ${nextValue.items} = ${this.list}"
+                    debugWarning({ filteredItems.any { outer -> this.list.any { it.url == outer.url } } }) {
+                        "Expanded search contained an item that was previously already in the list.\nQuery = $query, $filteredItems = ${this.list}"
                     }
 
                     // just to be sure we are not adding the same shit for some reason
                     // Avoids weird behavior in the recyclerview by recreating the list
-                    this.list = (this.list + nextValue.items).distinctBy { it.url }
+                    this.list = (this.list + filteredItems).distinctBy { it.url }
                 } ?: debugWarning {
                     "Expanded an item not in search load named $name, current list is ${expandableSearches.keys}"
                 }
@@ -171,7 +191,12 @@ class SearchViewModel : ViewModel() {
 
     private fun bundleSearch(lists: MutableMap<String, ExpandableSearchList>): ExpandableSearchList {
         if (lists.size == 1) {
-            return lists.values.first()
+            val first = lists.values.first()
+            return ExpandableSearchList(
+                first.list.filter { isSupported(it.type) },
+                first.currentPage,
+                first.hasNext
+            )
         }
 
         val list = ArrayList<SearchResponse>()
@@ -184,7 +209,10 @@ class SearchViewModel : ViewModel() {
             var added = 0
             for (sublist in nestedList) {
                 if (sublist.size > index) {
-                    list.add(sublist[index])
+                    val item = sublist[index]
+                    if (isSupported(item.type)) {
+                        list.add(item)
+                    }
                     added++
                 }
             }
@@ -236,8 +264,9 @@ class SearchViewModel : ViewModel() {
                     if (currentSearchIndex != currentIndex) return@amap
                     if (search is Resource.Success) {
                         val searchValue = search.value
+                        val filteredItems = searchValue.items.filter { isSupported(it.type) }
                         expandableSearches[a.name] =
-                            ExpandableSearchList(searchValue.items, 1, searchValue.hasNext)
+                            ExpandableSearchList(filteredItems, 1, searchValue.hasNext)
                     }
 
                     _currentSearch.postValue(expandableSearches)

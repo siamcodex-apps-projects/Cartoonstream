@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
@@ -59,6 +60,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 class HomeViewModel : ViewModel() {
     companion object {
+        private val allowedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon, TvType.OVA)
+
         suspend fun getResumeWatching(): List<DataStoreHelper.ResumeWatchingResult>? {
             val resumeWatching = withContext(Dispatchers.IO) {
                 getAllResumeStateIds()?.mapNotNull { id ->
@@ -103,7 +106,7 @@ class HomeViewModel : ViewModel() {
                         resume.season,
                         resume.isFromDownload
                     )
-                }
+                }?.filter { allowedTypes.contains(it.type) }
             }
             return resumeWatchingResult
         }
@@ -133,7 +136,7 @@ class HomeViewModel : ViewModel() {
     private var currentShuffledList: List<SearchResponse> = listOf()
 
     private fun autoloadRepo(): APIRepository {
-        return APIRepository(apis.withLock { apis.first { it.hasMainPage } })
+        return APIRepository(apis.withLock { apis.first { it.hasMainPage && it.supportedTypes.any { type -> allowedTypes.contains(type) } } })
     }
 
     private val _availableWatchStatusTypes =
@@ -204,6 +207,7 @@ class HomeViewModel : ViewModel() {
         val list = withContext(Dispatchers.IO) {
             watchStatusIds.filter { watchPrefNotNull.contains(it.second) }
                 .mapNotNull { getBookmarkedData(it.first) }
+                .filter { allowedTypes.contains(it.type) }
                 .sortedBy { -it.latestUpdatedTime }
         }
         _bookmarks.postValue(Pair(true, list))
@@ -249,6 +253,9 @@ class HomeViewModel : ViewModel() {
                     next.value.filterNotNull().forEach { main ->
                         main.items.forEach { newList ->
                             val key = newList.name
+                            val filteredItems = newList.list.filter { searchResponse ->
+                                allowedTypes.contains(searchResponse.type)
+                            }
                             expandable[key]?.apply {
                                 hasNext = main.hasNext
                                 currentPage = nextPage
@@ -257,7 +264,7 @@ class HomeViewModel : ViewModel() {
                                     "Expanded contained an item that was previously already in the list\n${list.name} = ${this.list.list}\n${newList.name} = ${newList.list}"
                                 }
 
-                                this.list.list += newList.list
+                                this.list.list += filteredItems
                                 this.list.list.distinctBy { it.url } // just to be sure we are not adding the same shit for some reason
                             } ?: debugWarning {
                                 "Expanded an item not in main load named $key, current list is ${expandable.keys}"
@@ -344,16 +351,21 @@ class HomeViewModel : ViewModel() {
                     expandable.clear()
                     data.value.forEach { home ->
                         home?.items?.forEach { list ->
-                            val filteredList =
-                                context?.filterHomePageListByFilmQuality(list) ?: list
-                            expandable[list.name] =
-                                ExpandableHomepageList(
-                                    filteredList.copy(
+                            val filteredItems = list.list.filter { searchResponse ->
+                                allowedTypes.contains(searchResponse.type)
+                            }
+                            if (filteredItems.isNotEmpty()) {
+                                val filteredList =
+                                    (context?.filterHomePageListByFilmQuality(list) ?: list).copy(
                                         list = CopyOnWriteArrayList(
-                                            filteredList.list
+                                            filteredItems
                                         )
-                                    ), 1, home.hasNext
-                                )
+                                    )
+                                expandable[list.name] =
+                                    ExpandableHomepageList(
+                                        filteredList, 1, home.hasNext
+                                    )
+                            }
                         }
                     }
 
@@ -516,7 +528,7 @@ class HomeViewModel : ViewModel() {
                 return@ioSafe
             }
 
-            val api = getApiFromNameNull(preferredApiName)
+            val api = getApiFromNameNull(preferredApiName)?.takeIf { api -> api.supportedTypes.any { allowedTypes.contains(it) } }
             if (preferredApiName == noneApi.name) {
                 // just set to random
                 if (fromUI) DataStoreHelper.currentHomePage = noneApi.name
@@ -524,7 +536,7 @@ class HomeViewModel : ViewModel() {
             } else if (preferredApiName == randomApi.name) {
                 // randomize the api, if none exist like if not loaded or not installed
                 // then use nothing
-                val validAPIs = context?.filterProviderByPreferredMedia()
+                val validAPIs = context?.filterProviderByPreferredMedia()?.filter { api -> api.supportedTypes.any { allowedTypes.contains(it) } }
                 if (validAPIs.isNullOrEmpty()) {
                     loadAndCancel(noneApi)
                 } else {

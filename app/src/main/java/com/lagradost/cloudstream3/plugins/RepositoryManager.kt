@@ -98,7 +98,18 @@ data class PluginWrapper(
 object RepositoryManager {
     const val ONLINE_PLUGINS_FOLDER = "Extensions"
     val PREBUILT_REPOSITORIES: Array<RepositoryData> by lazy {
-        getKey<Array<RepositoryData>>("PREBUILT_REPOSITORIES") ?: emptyArray()
+        arrayOf(
+            RepositoryData(
+                "Phisher Extensions",
+                "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json",
+                null
+            ),
+            RepositoryData(
+                "LikDev Tamil Providers",
+                "https://raw.githubusercontent.com/LikDev-256/likdev256-tamil-providers/master/builds/repo.json",
+                null
+            )
+        ) + (getKey<Array<RepositoryData>>("PREBUILT_REPOSITORIES") ?: emptyArray())
     }
     private val GH_REGEX =
         Regex("^https://raw.githubusercontent.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/(.*)$")
@@ -182,8 +193,18 @@ object RepositoryManager {
      */
     suspend fun getRepoPlugins(repositoryData: RepositoryData): List<PluginWrapper>? {
         val repo = parseRepository(repositoryData.url) ?: return null
+        val supportedTypes = listOf("anime", "animemovie", "cartoon", "ova")
+        val nameKeywords = listOf("anime", "cartoon", "toon")
         val list = repo.pluginLists.amap { url ->
-            parsePlugins(url).map {
+            parsePlugins(url).filter { plugin ->
+                val matchesTvType = plugin.tvTypes?.any { type ->
+                    supportedTypes.any { type.equals(it, true) }
+                } == true
+                val matchesName = nameKeywords.any { keyword ->
+                    plugin.name.contains(keyword, true) || plugin.internalName.contains(keyword, true)
+                }
+                matchesTvType || matchesName
+            }.map {
                 PluginWrapper(repo, repositoryData, it)
             }
         }.flatten()
