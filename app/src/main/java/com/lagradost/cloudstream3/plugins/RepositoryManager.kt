@@ -102,12 +102,12 @@ object RepositoryManager {
             RepositoryData(
                 "Phisher Extensions",
                 "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json",
-                null
+                ""
             ),
             RepositoryData(
                 "LikDev Tamil Providers",
                 "https://raw.githubusercontent.com/LikDev-256/likdev256-tamil-providers/master/builds/repo.json",
-                null
+                ""
             )
         ) + (getKey<Array<RepositoryData>>("PREBUILT_REPOSITORIES") ?: emptyArray())
     }
